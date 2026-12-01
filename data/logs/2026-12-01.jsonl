@@ -1,0 +1,1 @@
+{"run_at": "2026-12-01T12:52:22.493710+08:00", "sources": {"taipei": {"ok": true, "n": 1826, "error": null, "seconds": 2.9}, "new_taipei": {"ok": true, "n": 1633, "error": null, "seconds": 12.4}, "weather": {"ok": true, "n": 10, "error": null, "seconds": 0.1}}}
