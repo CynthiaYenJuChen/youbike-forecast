@@ -1,0 +1,1 @@
+{"run_at": "2026-12-03T02:28:03.843901+08:00", "sources": {"taipei": {"ok": true, "n": 1826, "error": null, "seconds": 1.7}, "new_taipei": {"ok": false, "n": 1633, "error": "page 2: URLError: <urlopen error [Errno 101] Network is unreachable>", "seconds": 130.5}, "weather": {"ok": true, "n": 10, "error": null, "seconds": 0.2}}}
