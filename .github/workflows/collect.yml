@@ -1,44 +1,64 @@
+# Workflow 名稱，會顯示在 GitHub 的 Actions 頁面
 name: Collect YouBike & Weather Data
 
+# 觸發條件：什麼時候執行這個 workflow
 on:
   schedule:
-    # Every 10 min, offset from :00 — GitHub delays or drops scheduled runs most at the top of the hour.
+    # 定時執行（cron 格式：分 時 日 月 星期，時間為 UTC，台灣時間要減 8 小時）
+    # 從第 3 分鐘開始每 10 分鐘執行一次（:03、:13、:23…）
+    # 刻意避開整點，因為 GitHub 在整點最容易延遲或跳過排程
     - cron: "3-59/10 * * * *"
-  workflow_dispatch: # manual "Run workflow" button for testing
+  # 允許在 Actions 頁面按「Run workflow」手動執行，方便測試
+  workflow_dispatch:
 
+# 權限設定：允許這個 workflow 把收集到的資料 push 回 repo
 permissions:
-  contents: write # lets the job push the collected files back to this repo
+  contents: write
 
-# Never run two collectors at once: they would race on `git push`.
+# 同一時間只允許一個收集工作在跑，避免兩個同時 git push 互相衝突
 concurrency:
   group: collect
+  # 新的工作會排隊等前一個跑完，而不是取消前一個
   cancel-in-progress: false
 
 jobs:
   collect:
+    # 使用 GitHub 提供的 Ubuntu Linux 機器執行
     runs-on: ubuntu-latest
+    # 超過 8 分鐘就強制停止，避免卡住影響下一次排程
     timeout-minutes: 8
     steps:
+      # 步驟 1：下載這個 repo 的程式碼到機器上
       - uses: actions/checkout@v4
 
+      # 步驟 2：安裝 Python 3.11
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
 
+      # 步驟 3：執行收集程式，抓取 YouBike 和天氣資料存到 data/
       - name: Run collector
         run: python collector.py
 
-      # always(): even if the collector exits 1, save the log line that records the failure.
+      # 步驟 4：把新資料 commit 並 push 回 GitHub
       - name: Commit and push
+        # always()：即使上一步收集失敗也要執行，才能把記錄失敗的 log 存下來
         if: always()
         run: |
+          # 設定 commit 的作者為 GitHub Actions 機器人
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
+          # 把 data 資料夾的變更加入暫存區
           git add data
+          # 如果沒有任何變更，就直接結束，不用 commit
           git diff --staged --quiet && exit 0
+          # 建立 commit，訊息附上台灣時間
           git commit -m "data: snapshot $(TZ=Asia/Taipei date +'%Y-%m-%d %H:%M')"
+          # 最多嘗試 push 3 次：先 pull --rebase 合併遠端最新版本再 push
+          # 失敗的話分別等 10、20、30 秒後重試
           for i in 1 2 3; do
             git pull --rebase && git push && exit 0
             sleep $((i * 10))
           done
+          # 3 次都失敗，回傳錯誤讓這次執行標示為失敗
           exit 1
