@@ -2,3 +2,7 @@ __pycache__/
 .venv/
 .DS_Store
 data/processed/
+
+# Uncompressed copies made for reading; the collector only writes .gz here.
+data/raw/**/*.json
+data/snapshots/**/*.csv

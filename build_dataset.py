@@ -1,7 +1,7 @@
 """Build the modelling dataset from the collected history.
 
 Rebuilds data/processed/dataset.parquet from scratch every time, using only what is in data/:
-snapshots (and the older raw Taipei/New Taipei JSON), stations.csv and the raw weather files.
+bike snapshot CSVs, stations.csv and the raw weather files.
 Deterministic: the same data/ always gives the same dataset.
 
 One output row = one station at one 15-minute slot, with
@@ -22,8 +22,6 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-
-from collector import split_new_taipei, split_taipei
 
 DATA = Path("data")
 OUT_DIR = DATA / "processed"
@@ -52,25 +50,13 @@ def run_time(path):
 # ---------------------------------------------------------------- load
 
 def load_bikes():
-    """All bike observations, one row per station per run, in the snapshot column layout."""
+    """All bike observations, one row per station per run, from the snapshot CSVs.
+
+    The raw Taipei/New Taipei JSON kept before 2026-12-07 is not read: those 15 runs are 5-15 hours
+    apart, so none of them has a value 60 minutes later (target) or earlier (lags)."""
     frames = []
     for p in sorted(DATA.glob("snapshots/*/*_bikes.csv.gz")):
         df = pd.read_csv(p, dtype={"sno": str, "act": str})
-        df["run_at"] = run_time(p)
-        frames.append(df)
-
-    # Before 2026-12-07 the collector kept the raw responses instead of snapshot CSVs.
-    # Converting them with the collector's own functions keeps one definition of every column.
-    for p in sorted(DATA.glob("raw/*/*.json.gz")):
-        if p.name.endswith("_new_taipei.json.gz"):
-            split = split_new_taipei
-        elif p.name.endswith("_taipei.json.gz"):
-            split = split_taipei
-        else:
-            continue
-        with gzip.open(p, "rt", encoding="utf-8") as f:
-            snap, _ = split(json.load(f)["data"])
-        df = pd.DataFrame(snap).astype({"sno": str, "act": str})
         df["run_at"] = run_time(p)
         frames.append(df)
 
@@ -219,6 +205,14 @@ def build():
     has_xy = stations.dropna(subset=["lat", "lng"])
     d = haversine_m(has_xy["lat"].to_numpy()[:, None], has_xy["lng"].to_numpy()[:, None], glat, glng)
     point_of = dict(zip(has_xy["station_id"], np.array(names)[d.argmin(axis=1)]))
+#     zip(["taipei:A", "taipei:B", "new_taipei:C"],
+#     ["taipei_main_station", "xinyi", "banqiao"])
+
+# point_of = {
+#     "taipei:A":     "taipei_main_station",
+#     "taipei:B":     "xinyi",
+#     "new_taipei:C": "banqiao",
+# }
     df["weather_point"] = df["station_id"].map(point_of)
 
     w = pd.DataFrame(wrows)
