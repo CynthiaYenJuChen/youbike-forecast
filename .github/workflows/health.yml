@@ -1,0 +1,29 @@
+# 收集健康檢查：讀 data/logs，收集不正常時讓這個 workflow 失敗（紅叉），GitHub 會寄信通知
+# 跟 collect.yml 分開：collect 自己沒被觸發時，它無法發現「沒被觸發」這件事
+name: Collector health check
+
+on:
+  # 備援：GitHub 自己的排程，不準時但一天至少會跑幾次
+  schedule:
+    - cron: "41 */3 * * *"
+  # 主要：由 cron-job.org 每 3 小時呼叫一次 dispatches API（跟收集用同一個 token）
+  workflow_dispatch:
+
+# 只讀不寫
+permissions:
+  contents: read
+
+jobs:
+  health:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      # 檢查最近 6 小時：最新一筆多舊、次數夠不夠、最長空檔、各來源成功率、站數是否突然變少
+      - name: Check collection
+        run: python health_check.py --hours 6 --interval 15
