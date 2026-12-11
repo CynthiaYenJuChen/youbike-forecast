@@ -6,3 +6,7 @@ data/processed/
 # Uncompressed copies made for reading; the collector only writes .gz here.
 data/raw/**/*.json
 data/snapshots/**/*.csv
+
+# Written by forecast.py
+site/forecast.json
+site/forecast.tmp

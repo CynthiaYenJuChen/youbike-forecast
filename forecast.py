@@ -1,0 +1,97 @@
+"""Predict every station 60 minutes ahead and write site/forecast.json for the map in site/index.html.
+
+Uses the newest snapshot in data/, so `git pull` first to get the latest one. The models are kept in
+data/processed/app/ and retrained when they are more than a day old.
+
+Usage: .venv/bin/python forecast.py [--retrain]
+Then:  .venv/bin/python -m http.server 8000 -d site     and open http://localhost:8000
+"""
+import argparse
+import json
+import time
+from pathlib import Path
+
+import joblib
+
+import build_dataset
+from baseline import split_by_time
+from model import FEATURES, ZERO, new_model, target, tune
+
+APP_DIR = Path("data/processed/app")  # separate from dataset.parquet, which this must not replace
+MODEL_PATH = APP_DIR / "model.joblib"
+OUT = Path("site/forecast.json")
+MAX_MODEL_AGE_H = 24
+
+
+def train(df):
+    """Choose settings on the newest quarter of the data, then train on all of it."""
+    df = df[df["has_target"] & df["delta60"].notna()]
+    fit, val = split_by_time(df, 0.25)
+    models, cuts = {}, {}
+    for kind in ("count", *ZERO):
+        trees, cuts[kind] = tune(fit, val, kind)
+        models[kind] = new_model(kind, trees).fit(df[FEATURES], target(df, kind))
+    return {"features": FEATURES, "models": models, "cuts": cuts, "last_slot": str(df["slot"].max())}
+
+
+def get_models(df, retrain):
+    if not retrain and MODEL_PATH.exists():
+        saved = joblib.load(MODEL_PATH)
+        fresh = time.time() - MODEL_PATH.stat().st_mtime < MAX_MODEL_AGE_H * 3600
+        if fresh and saved["features"] == FEATURES:
+            return saved
+    print("Training (about half a minute)...")
+    saved = train(df)
+    joblib.dump(saved, MODEL_PATH)
+    return saved
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--retrain", action="store_true", help="train again even if the models are recent")
+    args = ap.parse_args()
+
+    APP_DIR.mkdir(parents=True, exist_ok=True)
+    build_dataset.OUT_DIR = APP_DIR
+    df = build_dataset.build()
+    saved = get_models(df, args.retrain)
+    m, cuts = saved["models"], saved["cuts"]
+
+    slot = df["slot"].max()
+    now = df[(df["slot"] == slot) & df["lat"].notna() & df["lng"].notna()]
+    # Same rule as in training: without the count an hour ago there is no forecast for the station.
+    known = now["delta60"].notna()
+    x = now.loc[known, FEATURES]
+    out = now[["station_id", "name", "area", "lat", "lng", "total", "rent", "return"]].copy()
+    if len(x):
+        rent = out.loc[known, "rent"]
+        later = (rent + m["count"].predict(x)).clip(0, out.loc[known, "total"]).round()
+        out.loc[known, "rent60"] = later
+        # A bike that leaves frees a dock, so the docks change by the opposite amount.
+        out.loc[known, "return60"] = (out.loc[known, "return"] - (later - rent)).clip(0, out.loc[known, "total"])
+        for kind in ZERO:
+            out.loc[known, kind] = m[kind].predict_proba(x)[:, 1] >= cuts[kind]
+
+    def whole(v):
+        return None if v != v else int(v)  # NaN != NaN
+
+    stations = [{"id": r["station_id"], "name": r["name"].removeprefix("YouBike2.0_"),
+                 "area": r["area"], "lat": round(r["lat"], 5), "lng": round(r["lng"], 5),
+                 "total": whole(r["total"]), "rent": whole(r["rent"]), "dock": whole(r["return"]),
+                 "rent60": whole(r.get("rent60", float("nan"))),
+                 "dock60": whole(r.get("return60", float("nan"))),
+                 "empty": r.get("empty") is True, "full": r.get("full") is True}
+                for r in out.to_dict("records")]
+    OUT.parent.mkdir(parents=True, exist_ok=True)
+    tmp = OUT.with_suffix(".tmp")  # rename at the end, so the page never reads half a file
+    tmp.write_text(json.dumps({"slot": f"{slot:%Y-%m-%dT%H:%M}:00+08:00", "trained_to": saved["last_slot"],
+                               "stations": stations}, ensure_ascii=False, separators=(",", ":"),
+                              allow_nan=False), encoding="utf-8")
+    tmp.replace(OUT)
+    print(f"\n{slot:%m-%d %H:%M}: {len(stations):,} stations, {int(known.sum()):,} with a forecast, "
+          f"{sum(s['empty'] for s in stations)} may be empty, {sum(s['full'] for s in stations)} may be full"
+          f"\nSaved {OUT}")
+
+
+if __name__ == "__main__":
+    main()

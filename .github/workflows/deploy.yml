@@ -1,0 +1,66 @@
+# 每次收集完資料，就重新預測並更新網頁地圖（GitHub Pages）
+name: Deploy map
+
+on:
+  # 收集工作跑完後接著跑。收集是用 GITHUB_TOKEN push 的，那種 push 不會觸發其他 workflow，所以要用 workflow_run
+  workflow_run:
+    workflows: ["Collect YouBike & Weather Data"]
+    types: [completed]
+    branches: [main]
+  # 自己改了網頁或程式也重新部署
+  push:
+    branches: [main]
+    paths: ["site/**", "*.py", "requirements.txt", ".github/workflows/deploy.yml"]
+  workflow_dispatch:
+
+# 只讀程式碼，加上部署 Pages 需要的權限
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# 一次只部署一個；新的排隊等，不中斷正在部署的
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      # 抓 main 最新版，才有剛收集到的資料
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      # 模型一天訓練一次就好：同一天、同樣的程式和套件版本，就拿存好的模型來用
+      - name: Model cache key
+        id: key
+        run: echo "key=model-$(TZ=Asia/Taipei date +%F)-$(pip freeze | sha256sum | cut -c1-12)-${{ hashFiles('model.py', 'build_dataset.py', 'baseline.py', 'forecast.py') }}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v4
+        with:
+          path: data/processed/app/model.joblib
+          key: ${{ steps.key.outputs.key }}
+
+      - name: Forecast
+        run: python forecast.py
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deployment
+        uses: actions/deploy-pages@v4

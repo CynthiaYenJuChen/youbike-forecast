@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>YouBike 一小時後</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+<style>
+:root { --ink:#1d2730; --soft:#5d6b77; --line:#dde3e8; --some:#12756b; --few:#d98200; --none:#b8232f; --na:#8b96a0; }
+* { box-sizing:border-box; }
+html,body { margin:0; height:100%; font:16px/1.45 -apple-system,"PingFang TC","Noto Sans TC",sans-serif; color:var(--ink); }
+body { display:flex; flex-direction:column; }
+header { padding:10px 14px; padding-top:max(10px,env(safe-area-inset-top)); border-bottom:1px solid var(--line); display:flex; flex-wrap:wrap; gap:8px 14px; align-items:center; }
+h1 { font-size:18px; margin:0; }
+#when { color:var(--soft); font-size:14px; flex:1 1 190px; }
+#when.old { color:var(--none); font-weight:600; }
+.seg { display:inline-flex; border:1px solid var(--line); border-radius:9px; overflow:hidden; }
+.seg button { border:0; background:#fff; min-height:40px; padding:0 14px; font:inherit; color:var(--ink); cursor:pointer; }
+.seg button[aria-pressed=true] { background:var(--ink); color:#fff; }
+#search { flex:1 1 170px; min-width:0; min-height:42px; border:1px solid #9aa6b0; border-radius:9px; padding:0 12px; font:inherit; }
+button:focus-visible,input:focus-visible { outline:3px solid #3b82d6; outline-offset:-2px; }
+main { position:relative; flex:1; min-height:0; }
+#map { position:absolute; inset:0; background:#e9edf0; }
+.leaflet-tile-pane { filter:grayscale(.85) brightness(1.06); }
+.leaflet-container { font:inherit; }
+.num { background:none; border:0; box-shadow:none; color:#fff; font-weight:700; font-size:12px; padding:0; }
+.num::before { display:none; }
+#key { position:absolute; z-index:800; left:10px; bottom:26px; background:#fffffff0; border-radius:9px; padding:7px 11px; font-size:13px; box-shadow:0 1px 4px #0003; }
+#key div { display:flex; gap:7px; align-items:center; }
+#key i { width:13px; height:13px; border-radius:50%; }
+#me { position:absolute; z-index:800; right:10px; top:10px; min-height:42px; padding:0 14px; border:0; border-radius:9px; background:#fff; font:inherit; box-shadow:0 1px 4px #0004; cursor:pointer; }
+.pop { position:absolute; z-index:1100; background:#fff; box-shadow:0 2px 14px #0004; overflow:auto; }
+#hits { left:10px; right:70px; top:10px; max-width:420px; max-height:60%; border-radius:9px; }
+#panel { right:10px; bottom:26px; width:330px; max-height:80%; border-radius:13px; padding:15px 17px; }
+[hidden] { display:none !important; }
+.row { display:flex; justify-content:space-between; gap:12px; width:100%; min-height:44px; align-items:center; padding:6px 12px; border:0; border-top:1px solid var(--line); background:none; font:inherit; text-align:left; cursor:pointer; color:inherit; }
+.row:hover { background:#f2f5f7; }
+.row small, #panel p { color:var(--soft); font-size:13px; }
+.row b { white-space:nowrap; }
+#panel h2 { font-size:17px; margin:0 34px 0 0; }
+#panel p { margin:2px 0 10px; }
+#panel .row { padding:6px 0; }
+#close { position:absolute; right:7px; top:7px; width:40px; height:40px; border:0; background:none; font-size:22px; cursor:pointer; }
+table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
+th { font-weight:400; font-size:14px; color:var(--soft); text-align:right; }
+tr th:first-child { text-align:left; }
+td { text-align:right; font-size:24px; font-weight:700; }
+.warn { background:#fdf0dc; border-radius:8px; padding:8px 11px; margin:10px 0; font-size:14px; }
+#panel h3 { font-size:14px; margin:14px 0 4px; }
+@media (max-width:640px) {
+  h1 { flex:1 0 100%; } #when { flex:1 0 100%; margin-top:-8px; }
+  .seg { flex:1; } .seg button { flex:1; padding:0 6px; }
+  #search { flex:1 0 100%; }
+  #panel { left:0; right:0; bottom:0; width:auto; max-height:62%; border-radius:15px 15px 0 0; padding-bottom:max(15px,env(safe-area-inset-bottom)); }
+}
+</style>
+</head>
+<body>
+<header>
+  <h1>YouBike 一小時後</h1>
+  <div id="when" role="status">載入中…</div>
+  <div class="seg" id="want" role="group" aria-label="要借車還是還車"><button data-v="rent" aria-pressed="true">借車</button><button data-v="dock" aria-pressed="false">還車</button></div>
+  <div class="seg" id="time" role="group" aria-label="時間"><button data-v="" aria-pressed="false">現在</button><button data-v="60" aria-pressed="true">1 小時後</button></div>
+  <input id="search" type="search" placeholder="找站名或行政區" aria-label="找站名或行政區" autocomplete="off">
+</header>
+<main>
+  <div id="map"></div>
+  <button id="me">我的位置</button>
+  <div id="key"></div>
+  <div id="hits" class="pop" hidden></div>
+  <section id="panel" class="pop" hidden></section>
+</main>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+<script>
+const $ = id => document.getElementById(id);
+const COLOR = { some:'#12756b', few:'#d98200', none:'#b8232f', na:'#8b96a0' };
+let stations = [], want = 'rent', time = '60', picked = null, slot = null;
+
+// 站名來自外部資料，一律用 textContent 放進畫面
+function el(tag, text, cls) { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; }
+
+const map = L.map('map', { preferCanvas:true, zoomControl:false }).setView([25.045, 121.525], 13);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom:19, attribution:'&copy; OpenStreetMap | YouBike 資料：臺北市、新北市政府' }).addTo(map);
+L.control.zoom({ position:'bottomright' }).addTo(map);
+
+const value = s => s[want + time];
+// 模型有兩個答案：預測台數，和「會不會歸零」的提醒
+const risky = s => want === 'rent' ? s.empty : s.full;
+const level = n => n == null ? 'na' : n === 0 ? 'none' : n < 5 ? 'few' : 'some';
+const unit = () => want === 'rent' ? '台車' : '個空位';
+
+function draw() {
+  const close = map.getZoom() >= 15, view = map.getBounds().pad(.1);
+  for (const s of stations) {
+    const n = value(s), warn = time && risky(s);
+    s.dot.setStyle({ fillColor:COLOR[level(n)], color: s === picked ? '#1d2730' : warn ? COLOR.none : '#fff', weight: s === picked ? 4 : warn ? 3 : 1 });
+    s.dot.setRadius(close ? 13 : map.getZoom() >= 13 ? 6 : 4);
+    const label = close && view.contains([s.lat, s.lng]);
+    if (label) {
+      const t = n == null ? '–' : String(n);
+      if (s.dot.getTooltip()) s.dot.setTooltipContent(t);
+      else s.dot.bindTooltip(t, { permanent:true, direction:'center', className:'num', interactive:false });
+    } else if (s.dot.getTooltip()) s.dot.unbindTooltip();
+  }
+  const what = want === 'rent' ? '車' : '位';
+  $('key').replaceChildren(...[['some','5 以上'],['few','1–4'],['none','沒' + what]].map(([k, t]) => {
+    const d = el('div'), i = el('i'); i.style.background = COLOR[k]; d.append(i, t); return d;
+  }), ...(time ? [(() => { const d = el('div'), i = el('i'); i.style.cssText = 'border:3px solid ' + COLOR.none; d.append(i, '紅圈：模型提醒可能沒' + what); return d; })()] : []));
+}
+
+function listRow(s, extra) {
+  const b = el('button', null, 'row'), left = el('span', s.name + ' '), n = value(s);
+  left.append(el('small', extra)); b.append(left, el('b', n == null ? '無預測' : n + ' ' + unit()));
+  b.onclick = () => { $('hits').hidden = true; $('search').value = ''; show(s, true); };
+  return b;
+}
+
+function show(s, move) {
+  picked = s;
+  const p = $('panel'), x = el('button', '×'); x.id = 'close'; x.setAttribute('aria-label', '關閉');
+  x.onclick = () => { picked = null; p.hidden = true; draw(); };
+  const t = el('table'), num = n => el('td', n == null ? '–' : n);
+  for (const [k, a, b] of [['', '現在', '1 小時後'], ['可借車', s.rent, s.rent60], ['空車位', s.dock, s.dock60]]) {
+    const r = el('tr'); r.append(el('th', k), ...(k ? [num(a), num(b)] : [el('th', a), el('th', b)])); t.append(r);
+  }
+  p.replaceChildren(x, el('h2', s.name), el('p', `${s.area}，共 ${s.total} 個車位`), t);
+  if (s.rent60 == null) p.append(el('div', '這站缺一小時前的資料，暫時無法預測。', 'warn'));
+  const closed = s.rent === 0 && s.dock === 0;
+  if (closed) p.append(el('div', '現在沒車也沒空位，這站可能暫停使用。', 'warn'));
+  if (s.empty && !closed) p.append(el('div', '提醒：一小時後可能' + (s.rent ? '' : '還是') + '沒車。測試時，這種提醒約有一半成真。', 'warn'));
+  if (s.full && !closed) p.append(el('div', '提醒：一小時後可能' + (s.dock ? '' : '還是') + '沒有空位。測試時，這種提醒約有八成成真。', 'warn'));
+  const near = stations.filter(o => o !== s && value(o) >= 5 && !(time && risky(o)))
+    .map(o => [map.distance([s.lat, s.lng], [o.lat, o.lng]), o]).filter(([d]) => d <= 600).sort((a, b) => a[0] - b[0]).slice(0, 3);
+  if (near.length) p.append(el('h3', want === 'rent' ? '附近比較有車' : '附近比較有位'), ...near.map(([d, o]) => listRow(o, Math.round(d) + ' 公尺')));
+  p.hidden = false; p.scrollTop = 0;
+  if (move) {
+    map.setView([s.lat, s.lng], Math.max(map.getZoom(), 16), { animate:false });
+    // 手機版面板蓋住下半部，把選到的站往上移
+    if (innerWidth <= 640) map.panBy([0, p.offsetHeight / 2], { animate:false });
+  }
+  draw();
+}
+
+for (const id of ['want', 'time']) $(id).onclick = e => {
+  const b = e.target.closest('button'); if (!b) return;
+  for (const o of $(id).children) o.setAttribute('aria-pressed', o === b);
+  if (id === 'want') want = b.dataset.v; else time = b.dataset.v;
+  draw(); if (picked) show(picked); findStations();
+};
+
+function findStations() {
+  const q = $('search').value.trim().replaceAll('臺', '台'), h = $('hits');
+  if (!q) { h.hidden = true; return; }
+  const found = stations.filter(s => (s.name + s.area).replaceAll('臺', '台').includes(q)).slice(0, 30);
+  h.replaceChildren(...(found.length ? found.map(s => listRow(s, s.area)) : [el('div', '找不到這個站', 'row')]));
+  h.hidden = false;
+}
+$('search').oninput = findStations;
+$('search').onkeydown = e => { if (e.key === 'Escape') { $('search').value = ''; findStations(); } else if (e.key === 'Enter') $('hits').querySelector('button')?.click(); };
+
+let meDot;
+$('me').onclick = () => navigator.geolocation ? navigator.geolocation.getCurrentPosition(g => {
+  const at = [g.coords.latitude, g.coords.longitude];
+  if (meDot) meDot.setLatLng(at); else meDot = L.circleMarker(at, { radius:9, color:'#fff', weight:3, fillColor:'#2563eb', fillOpacity:1, interactive:false }).addTo(map);
+  map.setView(at, 16);
+}, () => { $('me').textContent = '無法取得位置'; setTimeout(() => $('me').textContent = '我的位置', 3000); }, { timeout:10000 }) : ($('me').textContent = '無法取得位置');
+
+map.on('zoomend moveend', draw);
+map.on('click', () => { $('hits').hidden = true; });
+
+function status() {
+  if (!slot) return;
+  const hm = d => d.toLocaleTimeString('zh-TW', { hour:'2-digit', minute:'2-digit', hour12:false, timeZone:'Asia/Taipei' });
+  const day = slot.toLocaleDateString('zh-TW', { month:'numeric', day:'numeric', timeZone:'Asia/Taipei' });
+  const old = (Date.now() - slot) / 60000 > 40;
+  $('when').textContent = `${day} ${hm(slot)} 的資料，預測 ${hm(new Date(+slot + 36e5))}` + (old ? '（資料舊了）' : '');
+  $('when').classList.toggle('old', old);
+}
+
+async function load() {
+  try {
+    const r = await fetch('forecast.json', { cache:'no-cache' });
+    if (!r.ok) throw new Error(r.status);
+    const d = await r.json();
+    if (slot && +new Date(d.slot) === +slot) return status();
+    slot = new Date(d.slot);
+    stations.forEach(s => s.dot.remove());
+    stations = d.stations;
+    for (const s of stations) s.dot = L.circleMarker([s.lat, s.lng], { fillOpacity:.95 }).on('click', e => { L.DomEvent.stopPropagation(e); show(s); }).addTo(map);
+    status(); draw();
+    if (picked) { const s = stations.find(o => o.id === picked.id); if (s) show(s); else { picked = null; $('panel').hidden = true; } }
+  } catch (e) {
+    if (!slot) { $('when').textContent = '讀不到預測資料，請先執行 forecast.py'; $('when').classList.add('old'); } else status();
+  }
+}
+load(); setInterval(load, 60000);
+</script>
+</body>
+</html>

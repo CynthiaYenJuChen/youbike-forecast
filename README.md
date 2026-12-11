@@ -2,11 +2,14 @@
 
 Predict how many bikes a YouBike station (Taipei + New Taipei) will have one hour from now, and explain what drives it.
 
+**Live map: https://cynthiayenjuchen.github.io/youbike-forecast/** (in Chinese)
+
 ```
 YouBike + weather APIs  ->  collector.py      every 15 min on GitHub Actions, committed to data/
                         ->  build_dataset.py  cleaning, features and the 60-min target (Parquet)
                         ->  baseline.py       the score to beat, no machine learning
                         ->  model.py          gradient-boosted trees, scored on the same test
+                        ->  forecast.py       latest snapshot -> forecast -> map on GitHub Pages
 ```
 
 **Status (2026-12-12):** collection is automated and monitored, about 3,400 stations every 15 minutes, continuous since the evening of 2026-12-09. The first model beats the baseline by about 2% (MAE 2.18 vs 2.22 bikes) on only two days of data; see [Results](#results).
@@ -46,6 +49,17 @@ Until 2026-12-07 the full raw responses were stored instead, as `data/raw/<date>
 Health check: `health_check.py` reads the last 6 hours of `data/logs/` and fails when the latest run is more than 45 min old, fewer than 70% of the expected runs happened, two runs are more than 60 min apart, a source succeeded in under 90% of runs, or a city's station count suddenly drops by 10%. `.github/workflows/health.yml` runs it every 3 hours (cron-job.org dispatch, GitHub `schedule` as backup); a failure turns the run red and GitHub emails the repo owner. It exists because a green collector run cannot show the runs that never happened: in the first week every run succeeded, but there were only 15 of them. Run it locally with `python3 health_check.py [--hours 6] [--interval 15]`.
 
 Failure handling: 3 retries with backoff per request; one source failing does not stop the others; a partial New Taipei result is kept and flagged `"ok": false` in that run's log line; the run log is committed even when the collector fails; runs never overlap.
+
+## Map
+
+`.github/workflows/deploy.yml` runs after every collection: `forecast.py` rebuilds the dataset, predicts every station 60 minutes ahead and writes `site/forecast.json`, then `site/` (a static Leaflet page) is deployed to GitHub Pages. The models are retrained once a day and cached in between.
+
+Run it locally:
+
+```bash
+.venv/bin/python forecast.py
+.venv/bin/python -m http.server 8000 -d site     # http://localhost:8000
+```
 
 ## Dataset
 
