@@ -17,6 +17,7 @@ h1 { font-size:18px; margin:0; }
 .seg { display:inline-flex; border:1px solid var(--line); border-radius:9px; overflow:hidden; }
 .seg button { border:0; background:#fff; min-height:40px; padding:0 14px; font:inherit; color:var(--ink); cursor:pointer; }
 .seg button[aria-pressed=true] { background:var(--ink); color:#fff; }
+#lang { order:9; min-height:42px; padding:0 13px; border:1px solid var(--line); border-radius:9px; background:#fff; font:inherit; color:inherit; cursor:pointer; }
 #search { flex:1 1 170px; min-width:0; min-height:42px; border:1px solid #9aa6b0; border-radius:9px; padding:0 12px; font:inherit; }
 button:focus-visible,input:focus-visible { outline:3px solid #3b82d6; outline-offset:-2px; }
 main { position:relative; flex:1; min-height:0; }
@@ -36,7 +37,7 @@ main { position:relative; flex:1; min-height:0; }
 .row { display:flex; justify-content:space-between; gap:12px; width:100%; min-height:44px; align-items:center; padding:6px 12px; border:0; border-top:1px solid var(--line); background:none; font:inherit; text-align:left; cursor:pointer; color:inherit; }
 .row:hover { background:#f2f5f7; }
 .row small, #panel p { color:var(--soft); font-size:13px; }
-.row b { white-space:nowrap; }
+.row b, .row small { white-space:nowrap; }
 #panel h2 { font-size:17px; margin:0 34px 0 0; }
 #panel p { margin:2px 0 10px; }
 #panel .row { padding:6px 0; }
@@ -48,24 +49,25 @@ td { text-align:right; font-size:24px; font-weight:700; }
 .warn { background:#fdf0dc; border-radius:8px; padding:8px 11px; margin:10px 0; font-size:14px; }
 #panel h3 { font-size:14px; margin:14px 0 4px; }
 @media (max-width:640px) {
-  h1 { flex:1 0 100%; } #when { flex:1 0 100%; margin-top:-8px; }
+  h1 { flex:1; } #lang { order:0; } #when { flex:1 0 100%; margin-top:-8px; }
   .seg { flex:1; } .seg button { flex:1; padding:0 6px; }
-  #search { flex:1 0 100%; }
+  #search { flex:1 0 100%; } #key { bottom:56px; }
   #panel { left:0; right:0; bottom:0; width:auto; max-height:62%; border-radius:15px 15px 0 0; padding-bottom:max(15px,env(safe-area-inset-bottom)); }
 }
 </style>
 </head>
 <body>
 <header>
-  <h1>YouBike 一小時後</h1>
-  <div id="when" role="status">載入中…</div>
-  <div class="seg" id="want" role="group" aria-label="要借車還是還車"><button data-v="rent" aria-pressed="true">借車</button><button data-v="dock" aria-pressed="false">還車</button></div>
-  <div class="seg" id="time" role="group" aria-label="時間"><button data-v="" aria-pressed="false">現在</button><button data-v="60" aria-pressed="true">1 小時後</button></div>
-  <input id="search" type="search" placeholder="找站名或行政區" aria-label="找站名或行政區" autocomplete="off">
+  <h1 data-t="title"></h1>
+  <button id="lang"></button>
+  <div id="when" role="status"></div>
+  <div class="seg" id="want" role="group" data-label="wantLabel"><button data-v="rent" data-t="borrow" aria-pressed="true"></button><button data-v="dock" data-t="giveBack" aria-pressed="false"></button></div>
+  <div class="seg" id="time" role="group" data-label="timeLabel"><button data-v="" data-t="now" aria-pressed="false"></button><button data-v="60" data-t="later" aria-pressed="true"></button></div>
+  <input id="search" type="search" data-label="search" autocomplete="off">
 </header>
 <main>
   <div id="map"></div>
-  <button id="me">我的位置</button>
+  <button id="me" data-t="me"></button>
   <div id="key"></div>
   <div id="hits" class="pop" hidden></div>
   <section id="panel" class="pop" hidden></section>
@@ -74,20 +76,63 @@ td { text-align:right; font-size:24px; font-weight:700; }
 <script>
 const $ = id => document.getElementById(id);
 const COLOR = { some:'#12756b', few:'#d98200', none:'#b8232f', na:'#8b96a0' };
-let stations = [], want = 'rent', time = '60', picked = null, slot = null;
+
+// 介面文字，中英文各一份
+const TEXT = {
+  zh: {
+    title:'YouBike 一小時後', other:'English', wantLabel:'要借車還是還車', borrow:'借車', giveBack:'還車',
+    timeLabel:'時間', now:'現在', later:'1 小時後', search:'找站名或行政區', me:'我的位置', noMe:'無法取得位置',
+    zoomIn:'放大', zoomOut:'縮小', close:'關閉', loading:'載入中…', failed:'讀不到預測資料，請稍後再試',
+    when:(day, at, next) => `${day} ${at} 的資料，預測 ${next}`, old:'（資料舊了）',
+    source:'YouBike 資料：臺北市、新北市政府', many:'5 以上',
+    none:{ rent:'沒車', dock:'沒位' }, ring:{ rent:'紅圈：模型提醒可能沒車', dock:'紅圈：模型提醒可能沒位' },
+    count:{ rent:n => n + ' 台車', dock:n => n + ' 個空位' }, noForecast:'無預測', notFound:'找不到這個站',
+    bikes:'可借車', docks:'空車位', where:(area, n) => `${area}，共 ${n} 個車位`,
+    noHistory:'這站缺一小時前的資料，暫時無法預測。', closed:'現在沒車也沒空位，這站可能暫停使用。',
+    warnEmpty:still => `提醒：一小時後可能${still ? '還是' : ''}沒車。測試時，這種提醒約有一半成真。`,
+    warnFull:still => `提醒：一小時後可能${still ? '還是' : ''}沒有空位。測試時，這種提醒約有八成成真。`,
+    near:{ rent:'附近比較有車', dock:'附近比較有位' }, metres:n => n + ' 公尺',
+  },
+  en: {
+    title:'YouBike in 1 Hour', other:'中文', wantLabel:'Borrow or return a bike', borrow:'Borrow', giveBack:'Return',
+    timeLabel:'Time', now:'Now', later:'In 1 hour', search:'Find a station or district', me:'My location', noMe:'Location unavailable',
+    zoomIn:'Zoom in', zoomOut:'Zoom out', close:'Close', loading:'Loading…', failed:'Could not load the forecast. Please try again later.',
+    when:(day, at, next) => `Data from ${day} ${at}, forecast for ${next}`, old:' (out of date)',
+    source:'YouBike data: Taipei and New Taipei City Governments', many:'5 or more',
+    none:{ rent:'No bikes', dock:'No docks' }, ring:{ rent:'Red ring: may run out of bikes', dock:'Red ring: may run out of docks' },
+    count:{ rent:n => n + (n === 1 ? ' bike' : ' bikes'), dock:n => n + (n === 1 ? ' dock' : ' docks') }, noForecast:'No forecast', notFound:'No station found',
+    bikes:'Bikes', docks:'Empty docks', where:(area, n) => `${area}, ${n} docks in total`,
+    noHistory:'No forecast: data from an hour ago is missing for this station.', closed:'No bikes and no empty docks. This station may be out of service.',
+    warnEmpty:still => `Warning: may ${still ? 'still have no' : 'run out of'} bikes in an hour. In testing, about half of these warnings came true.`,
+    warnFull:still => `Warning: may ${still ? 'still have no' : 'run out of'} empty docks in an hour. In testing, about 80% of these warnings came true.`,
+    near:{ rent:'More bikes nearby', dock:'More docks nearby' }, metres:n => n + ' m',
+  },
+};
+// 優先順序：網址 ?lang=en、上次選的、瀏覽器語言
+function firstLang() {
+  let saved = null;
+  try { saved = localStorage.getItem('lang'); } catch (e) {}
+  const pick = [new URLSearchParams(location.search).get('lang'), saved].find(l => l in TEXT && l);
+  return pick || (navigator.language.startsWith('zh') ? 'zh' : 'en');
+}
+let lang = firstLang(), t = TEXT[lang];
+const nameOf = s => lang === 'en' ? s.name_en : s.name;
+const areaOf = s => lang === 'en' ? s.area_en : s.area;
+
+let failed = false, stations = [], want = 'rent', time = '60', picked = null, slot = null;
 
 // 站名來自外部資料，一律用 textContent 放進畫面
 function el(tag, text, cls) { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; }
 
 const map = L.map('map', { preferCanvas:true, zoomControl:false }).setView([25.045, 121.525], 13);
-L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom:19, attribution:'&copy; OpenStreetMap | YouBike 資料：臺北市、新北市政府' }).addTo(map);
-L.control.zoom({ position:'bottomright' }).addTo(map);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom:19, attribution:'&copy; OpenStreetMap' }).addTo(map);
+
 
 const value = s => s[want + time];
 // 模型有兩個答案：預測台數，和「會不會歸零」的提醒
 const risky = s => want === 'rent' ? s.empty : s.full;
 const level = n => n == null ? 'na' : n === 0 ? 'none' : n < 5 ? 'few' : 'some';
-const unit = () => want === 'rent' ? '台車' : '個空位';
+const inWords = s => value(s) == null ? t.noForecast : t.count[want](value(s));
 
 function draw() {
   const close = map.getZoom() >= 15, view = map.getBounds().pad(.1);
@@ -97,41 +142,40 @@ function draw() {
     s.dot.setRadius(close ? 13 : map.getZoom() >= 13 ? 6 : 4);
     const label = close && view.contains([s.lat, s.lng]);
     if (label) {
-      const t = n == null ? '–' : String(n);
-      if (s.dot.getTooltip()) s.dot.setTooltipContent(t);
-      else s.dot.bindTooltip(t, { permanent:true, direction:'center', className:'num', interactive:false });
+      const text = n == null ? '–' : String(n);
+      if (s.dot.getTooltip()) s.dot.setTooltipContent(text);
+      else s.dot.bindTooltip(text, { permanent:true, direction:'center', className:'num', interactive:false });
     } else if (s.dot.getTooltip()) s.dot.unbindTooltip();
   }
-  const what = want === 'rent' ? '車' : '位';
-  $('key').replaceChildren(...[['some','5 以上'],['few','1–4'],['none','沒' + what]].map(([k, t]) => {
-    const d = el('div'), i = el('i'); i.style.background = COLOR[k]; d.append(i, t); return d;
-  }), ...(time ? [(() => { const d = el('div'), i = el('i'); i.style.cssText = 'border:3px solid ' + COLOR.none; d.append(i, '紅圈：模型提醒可能沒' + what); return d; })()] : []));
+  $('key').replaceChildren(...[['some',t.many],['few','1–4'],['none',t.none[want]]].map(([k, text]) => {
+    const d = el('div'), i = el('i'); i.style.background = COLOR[k]; d.append(i, text); return d;
+  }), ...(time ? [(() => { const d = el('div'), i = el('i'); i.style.cssText = 'border:3px solid ' + COLOR.none; d.append(i, t.ring[want]); return d; })()] : []));
 }
 
 function listRow(s, extra) {
-  const b = el('button', null, 'row'), left = el('span', s.name + ' '), n = value(s);
-  left.append(el('small', extra)); b.append(left, el('b', n == null ? '無預測' : n + ' ' + unit()));
+  const b = el('button', null, 'row'), left = el('span', nameOf(s) + ' ');
+  left.append(el('small', extra)); b.append(left, el('b', inWords(s)));
   b.onclick = () => { $('hits').hidden = true; $('search').value = ''; show(s, true); };
   return b;
 }
 
 function show(s, move) {
   picked = s;
-  const p = $('panel'), x = el('button', '×'); x.id = 'close'; x.setAttribute('aria-label', '關閉');
+  const p = $('panel'), x = el('button', '×'); x.id = 'close'; x.setAttribute('aria-label', t.close);
   x.onclick = () => { picked = null; p.hidden = true; draw(); };
-  const t = el('table'), num = n => el('td', n == null ? '–' : n);
-  for (const [k, a, b] of [['', '現在', '1 小時後'], ['可借車', s.rent, s.rent60], ['空車位', s.dock, s.dock60]]) {
-    const r = el('tr'); r.append(el('th', k), ...(k ? [num(a), num(b)] : [el('th', a), el('th', b)])); t.append(r);
+  const table = el('table'), num = n => el('td', n == null ? '–' : n);
+  for (const [k, a, b] of [['', t.now, t.later], [t.bikes, s.rent, s.rent60], [t.docks, s.dock, s.dock60]]) {
+    const r = el('tr'); r.append(el('th', k), ...(k ? [num(a), num(b)] : [el('th', a), el('th', b)])); table.append(r);
   }
-  p.replaceChildren(x, el('h2', s.name), el('p', `${s.area}，共 ${s.total} 個車位`), t);
-  if (s.rent60 == null) p.append(el('div', '這站缺一小時前的資料，暫時無法預測。', 'warn'));
+  p.replaceChildren(x, el('h2', nameOf(s)), el('p', t.where(areaOf(s), s.total)), table);
+  if (s.rent60 == null) p.append(el('div', t.noHistory, 'warn'));
   const closed = s.rent === 0 && s.dock === 0;
-  if (closed) p.append(el('div', '現在沒車也沒空位，這站可能暫停使用。', 'warn'));
-  if (s.empty && !closed) p.append(el('div', '提醒：一小時後可能' + (s.rent ? '' : '還是') + '沒車。測試時，這種提醒約有一半成真。', 'warn'));
-  if (s.full && !closed) p.append(el('div', '提醒：一小時後可能' + (s.dock ? '' : '還是') + '沒有空位。測試時，這種提醒約有八成成真。', 'warn'));
+  if (closed) p.append(el('div', t.closed, 'warn'));
+  if (s.empty && !closed) p.append(el('div', t.warnEmpty(s.rent === 0), 'warn'));
+  if (s.full && !closed) p.append(el('div', t.warnFull(s.dock === 0), 'warn'));
   const near = stations.filter(o => o !== s && value(o) >= 5 && !(time && risky(o)))
     .map(o => [map.distance([s.lat, s.lng], [o.lat, o.lng]), o]).filter(([d]) => d <= 600).sort((a, b) => a[0] - b[0]).slice(0, 3);
-  if (near.length) p.append(el('h3', want === 'rent' ? '附近比較有車' : '附近比較有位'), ...near.map(([d, o]) => listRow(o, Math.round(d) + ' 公尺')));
+  if (near.length) p.append(el('h3', t.near[want]), ...near.map(([d, o]) => listRow(o, t.metres(Math.round(d)))));
   p.hidden = false; p.scrollTop = 0;
   if (move) {
     map.setView([s.lat, s.lng], Math.max(map.getZoom(), 16), { animate:false });
@@ -148,11 +192,13 @@ for (const id of ['want', 'time']) $(id).onclick = e => {
   draw(); if (picked) show(picked); findStations();
 };
 
+// 中英文都能搜，不分大小寫
+const plain = text => text.toLowerCase().replaceAll('臺', '台');
 function findStations() {
-  const q = $('search').value.trim().replaceAll('臺', '台'), h = $('hits');
+  const q = plain($('search').value.trim()), h = $('hits');
   if (!q) { h.hidden = true; return; }
-  const found = stations.filter(s => (s.name + s.area).replaceAll('臺', '台').includes(q)).slice(0, 30);
-  h.replaceChildren(...(found.length ? found.map(s => listRow(s, s.area)) : [el('div', '找不到這個站', 'row')]));
+  const found = stations.filter(s => plain([s.name, s.area, s.name_en, s.area_en].join(' ')).includes(q)).slice(0, 30);
+  h.replaceChildren(...(found.length ? found.map(s => listRow(s, areaOf(s))) : [el('div', t.notFound, 'row')]));
   h.hidden = false;
 }
 $('search').oninput = findStations;
@@ -163,17 +209,22 @@ $('me').onclick = () => navigator.geolocation ? navigator.geolocation.getCurrent
   const at = [g.coords.latitude, g.coords.longitude];
   if (meDot) meDot.setLatLng(at); else meDot = L.circleMarker(at, { radius:9, color:'#fff', weight:3, fillColor:'#2563eb', fillOpacity:1, interactive:false }).addTo(map);
   map.setView(at, 16);
-}, () => { $('me').textContent = '無法取得位置'; setTimeout(() => $('me').textContent = '我的位置', 3000); }, { timeout:10000 }) : ($('me').textContent = '無法取得位置');
+}, noLocation, { timeout:10000 }) : noLocation();
+function noLocation() { $('me').textContent = t.noMe; setTimeout(() => $('me').textContent = t.me, 3000); }
 
 map.on('zoomend moveend', draw);
 map.on('click', () => { $('hits').hidden = true; });
 
 function status() {
-  if (!slot) return;
-  const hm = d => d.toLocaleTimeString('zh-TW', { hour:'2-digit', minute:'2-digit', hour12:false, timeZone:'Asia/Taipei' });
-  const day = slot.toLocaleDateString('zh-TW', { month:'numeric', day:'numeric', timeZone:'Asia/Taipei' });
+  if (!slot) {
+    $('when').textContent = failed ? t.failed : t.loading;
+    $('when').classList.toggle('old', failed);
+    return;
+  }
+  const hm = d => d.toLocaleTimeString(lang === 'zh' ? 'zh-TW' : 'en-GB', { hour:'2-digit', minute:'2-digit', hour12:false, timeZone:'Asia/Taipei' });
+  const day = slot.toLocaleDateString(lang === 'zh' ? 'zh-TW' : 'en-GB', { month:lang === 'zh' ? 'numeric' : 'short', day:'numeric', timeZone:'Asia/Taipei' });
   const old = (Date.now() - slot) / 60000 > 40;
-  $('when').textContent = `${day} ${hm(slot)} 的資料，預測 ${hm(new Date(+slot + 36e5))}` + (old ? '（資料舊了）' : '');
+  $('when').textContent = t.when(day, hm(slot), hm(new Date(+slot + 36e5))) + (old ? t.old : '');
   $('when').classList.toggle('old', old);
 }
 
@@ -190,9 +241,32 @@ async function load() {
     status(); draw();
     if (picked) { const s = stations.find(o => o.id === picked.id); if (s) show(s); else { picked = null; $('panel').hidden = true; } }
   } catch (e) {
-    if (!slot) { $('when').textContent = '讀不到預測資料，請先執行 forecast.py'; $('when').classList.add('old'); } else status();
+    failed = true; status();
   }
 }
+let zoom, source;
+function setLang(l) {
+  lang = l; t = TEXT[l];
+  document.documentElement.lang = l === 'zh' ? 'zh-Hant' : 'en';
+  document.title = t.title;
+  for (const e of document.querySelectorAll('[data-t]')) e.textContent = t[e.dataset.t];
+  for (const e of document.querySelectorAll('[data-label]')) e.setAttribute('aria-label', t[e.dataset.label]);
+  $('search').placeholder = t.search;
+  $('lang').textContent = t.other; $('lang').lang = l === 'zh' ? 'en' : 'zh-Hant';
+  if (zoom) zoom.remove();
+  zoom = L.control.zoom({ position:'bottomright', zoomInTitle:t.zoomIn, zoomOutTitle:t.zoomOut }).addTo(map);
+  if (source) map.attributionControl.removeAttribution(source);
+  map.attributionControl.addAttribution(source = t.source);
+  status(); draw(); findStations(); if (picked) show(picked);
+}
+$('lang').onclick = () => {
+  setLang(lang === 'zh' ? 'en' : 'zh');
+  try { localStorage.setItem('lang', lang); } catch (e) {}
+  // 網址跟著變，複製給別人時就是同一種語言
+  const u = new URL(location.href); u.searchParams.set('lang', lang); history.replaceState(null, '', u);
+};
+
+setLang(lang);
 load(); setInterval(load, 60000);
 </script>
 </body>

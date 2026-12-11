@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 
 import joblib
+import pandas as pd
 
 import build_dataset
 from baseline import split_by_time
@@ -46,6 +47,16 @@ def get_models(df, retrain):
     return saved
 
 
+def english_names():
+    """station_id -> (name, area) in English, for the map's English version."""
+    st = pd.read_csv(build_dataset.DATA / "stations.csv", dtype=str, keep_default_na=False)
+    # The feeds mix full-width and ASCII commas, and "Dist" / "Dist.".
+    names = st["name_en"].str.removeprefix("YouBike2.0_").str.replace(r"\s*，\s*", ", ", regex=True).str.strip()
+    areas = st["area_en"].str.replace(r"\s*Dist\.?$", " District", regex=True)
+    areas = areas.str[:1].str.upper() + areas.str[1:]
+    return dict(zip(st["city"] + ":" + st["sno"], zip(names, areas)))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--retrain", action="store_true", help="train again even if the models are recent")
@@ -75,8 +86,10 @@ def main():
     def whole(v):
         return None if v != v else int(v)  # NaN != NaN
 
+    english = english_names()
     stations = [{"id": r["station_id"], "name": r["name"].removeprefix("YouBike2.0_"),
-                 "area": r["area"], "lat": round(r["lat"], 5), "lng": round(r["lng"], 5),
+                 "area": r["area"], "name_en": english[r["station_id"]][0] or r["name"],
+                 "area_en": english[r["station_id"]][1] or r["area"], "lat": round(r["lat"], 5), "lng": round(r["lng"], 5),
                  "total": whole(r["total"]), "rent": whole(r["rent"]), "dock": whole(r["return"]),
                  "rent60": whole(r.get("rent60", float("nan"))),
                  "dock60": whole(r.get("return60", float("nan"))),

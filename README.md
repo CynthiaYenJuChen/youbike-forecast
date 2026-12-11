@@ -2,7 +2,7 @@
 
 Predict how many bikes a YouBike station (Taipei + New Taipei) will have one hour from now, and explain what drives it.
 
-**Live map: https://cynthiayenjuchen.github.io/youbike-forecast/** (in Chinese)
+**Live map: https://cynthiayenjuchen.github.io/youbike-forecast/** (Chinese and English)
 
 ```
 YouBike + weather APIs  ->  collector.py      every 15 min on GitHub Actions, committed to data/
