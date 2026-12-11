@@ -2,7 +2,7 @@
 
 Predict how many bikes a YouBike station (Taipei + New Taipei) will have one hour from now, and explain what drives it.
 
-**Live map: https://cynthiayenjuchen.github.io/youbike-forecast/** (Chinese and English)
+**Live map: [English](https://cynthiayenjuchen.github.io/youbike-forecast/?lang=en) | [中文](https://cynthiayenjuchen.github.io/youbike-forecast/?lang=zh)**, updated every 15 minutes.
 
 ```
 YouBike + weather APIs  ->  collector.py      every 15 min on GitHub Actions, committed to data/
@@ -12,7 +12,7 @@ YouBike + weather APIs  ->  collector.py      every 15 min on GitHub Actions, co
                         ->  forecast.py       latest snapshot -> forecast -> map on GitHub Pages
 ```
 
-**Status (2026-12-12):** collection is automated and monitored, about 3,400 stations every 15 minutes, continuous since the evening of 2026-12-09. The first model beats the baseline by about 2% (MAE 2.18 vs 2.22 bikes) on only two days of data; see [Results](#results).
+**Status (2026-12-12):** the whole pipeline runs unattended: about 3,400 stations are collected every 15 minutes, then forecast and published to the map. Data is continuous since the evening of 2026-12-09. The first model beats the baseline by about 1.5% (MAE 2.84 vs 2.88 bikes) and catches 21% of the stations about to run out of bikes, after only two and a half days of data; see [Results](#results).
 
 ## Quick start
 
@@ -52,7 +52,15 @@ Failure handling: 3 retries with backoff per request; one source failing does no
 
 ## Map
 
-`.github/workflows/deploy.yml` runs after every collection: `forecast.py` rebuilds the dataset, predicts every station 60 minutes ahead and writes `site/forecast.json`, then `site/` (a static Leaflet page) is deployed to GitHub Pages. The models are retrained once a day and cached in between.
+`.github/workflows/deploy.yml` runs after every successful collection (and on any push that changes the code or the page):
+
+1. `forecast.py` rebuilds the dataset and predicts every station 60 minutes ahead. The models are retrained once a day and cached in between.
+2. It writes `site/forecast.json` (not committed).
+3. `site/`, a static page using Leaflet, is deployed to GitHub Pages. No server to run.
+
+On the map: switch between now and in one hour, and between borrowing and returning; search stations in Chinese or English; click a station for its numbers, a warning if it may run out, and better stations nearby. Every station is coloured by its count, and the header turns red when the data is more than 40 minutes old.
+
+The forecast for empty docks is derived from the bike forecast: a bike that leaves frees a dock.
 
 Run it locally:
 
@@ -100,37 +108,38 @@ The old raw JSON from before 2026-12-07 is not read: those runs are 5–15 hours
 
 Split by time, never at random: the newest 30% of slots are the test, and the last 60 minutes before it are left out of training because their targets fall inside it. The number of trees and the warning thresholds are chosen on the last quarter of the training period, not on the test.
 
-Run of 2026-12-11: trained on 12-09 20:00 – 12-11 01:30, tested on 12-11 02:45 – 16:00 (182,237 rows).
+Run of 2026-12-12: trained on 12-09 20:00 – 12-11 07:30, tested on 12-11 08:45 – 12-12 00:15 (211,795 rows).
 
 **How many bikes in 60 minutes**
 
 | | MAE | RMSE | Within 2 bikes |
 |---|---|---|---|
-| Persistence (same as now) | 2.22 | 4.08 | 72.3% |
-| Trend (repeat the last hour's change) | 2.92 | 5.12 | 64.0% |
-| Station mean | 4.88 | 7.22 | 39.5% |
-| **Model** | **2.18** | **3.99** | **73.1%** |
+| Persistence (same as now) | 2.88 | 4.77 | 62.9% |
+| Trend (repeat the last hour's change) | 3.80 | 6.04 | 52.8% |
+| Station mean | 5.32 | 7.59 | 34.0% |
+| **Model** | **2.84** | **4.66** | **63.0%** |
 
 **Will it be empty / full in 60 minutes**
 
 | | Precision | Recall | Recall, new cases only |
 |---|---|---|---|
-| Empty: persistence | 31.3% | 29.8% | 0% |
-| Empty: trend | 14.9% | 50.6% | 29.7% |
-| Empty: **model** | 52.9% | 20.7% | 2.6% |
-| Full: persistence | 35.1% | 34.0% | 0% |
-| Full: trend | 12.4% | 55.8% | 33.6% |
-| Full: **model** | 90.3% | 24.2% | 0.3% |
+| Empty: persistence | 43.8% | 40.6% | 0% |
+| Empty: trend | 24.4% | 60.2% | 33.1% |
+| Empty: **model** | 46.9% | 47.4% | 21.4% |
+| Full: persistence | 40.8% | 38.1% | 0% |
+| Full: trend | 18.4% | 56.4% | 36.3% |
+| Full: **model** | 83.4% | 26.5% | 4.0% |
 
-"New" cases are stations that are fine now and run out within the hour, which are the useful ones to warn about. The model is right more often when it does warn, but it misses almost all of these, so it is **not yet usable as an alert**.
+"New" cases are stations that are fine now and run out within the hour, which are the useful ones to warn about. The trend baseline catches more of them, but only by raising far more false alarms. The model's empty warnings are right about half the time; it still misses most new cases, and nearly all the new full ones, so the map shows the warnings as hints, with how often they come true.
 
-The model is scikit-learn's `HistGradientBoosting`: one regressor for the change in bikes over the next hour, plus one classifier each for empty and full. What drives the bike count most, by permutation importance: time of day, how full the station is, and the count 15 minutes ago.
+The model is scikit-learn's `HistGradientBoosting`: one regressor for the change in bikes over the next hour, plus one classifier each for empty and full. What drives the bike count most, by permutation importance: how full the station is, followed by the empty docks, the count 15 minutes ago and the time of day.
 
 ## Limitations
 
-- **Two days of data, no weekend.** The test is part of a single weekday, so the scores will move as data accumulates and are not comparable between runs with different test periods.
-- **Weather and weekday are in the dataset but not in the model.** Over two days they mostly identify which day it is; adding weather made the validation error worse (2.14 vs 2.11 bikes).
+- **Two and a half days of data, no weekend.** The test is mostly one weekday, so the scores will move as data accumulates and are not comparable between runs with different test periods.
+- **Weather and weekday are in the dataset but not in the model.** Over so few days they mostly identify which day it is; adding weather made the validation error worse (2.14 vs 2.11 bikes, run of 12-11).
 - **Weather is coarser than it looks.** Open-Meteo maps the 10 requested points to only 5 distinct grid cells.
+- **Some text on the English map stays Chinese**: the street names in the background map, and a few stations whose feed has no English name.
 
 ## Next steps
 
