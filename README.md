@@ -2,7 +2,30 @@
 
 Predict how many bikes a YouBike station (Taipei + New Taipei) will have one hour from now, and explain what drives it.
 
-## Collection (running since day 1)
+```
+YouBike + weather APIs  ->  collector.py      every 15 min on GitHub Actions, committed to data/
+                        ->  build_dataset.py  cleaning, features and the 60-min target (Parquet)
+                        ->  baseline.py       the score to beat, no machine learning
+                        ->  model.py          gradient-boosted trees, scored on the same test
+```
+
+**Status (2026-12-12):** collection is automated and monitored, about 3,400 stations every 15 minutes, continuous since the evening of 2026-12-09. The first model beats the baseline by about 2% (MAE 2.18 vs 2.22 bikes) on only two days of data; see [Results](#results).
+
+## Quick start
+
+```bash
+git pull                                                  # latest collected data
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+.venv/bin/python build_dataset.py                         # data/ -> data/processed/dataset.parquet
+.venv/bin/python baseline.py
+.venv/bin/python model.py
+```
+
+`git pull` does not update the dataset; run `build_dataset.py` again after it. That **replaces** `dataset.parquet` and `build_report.json`, so copy them first to compare versions. Nothing in `data/processed/` is committed.
+
+`baseline.py` and `model.py` accept `--data <parquet>` and `--test-frac` (default 0.3), and save each run's scores to a new `baseline_<time>.json` / `model_<time>.json` next to the dataset.
+
+## Collection
 
 `collector.py` runs every 15 minutes on GitHub Actions (`.github/workflows/collect.yml`) and commits:
 
@@ -26,14 +49,7 @@ Failure handling: 3 retries with backoff per request; one source failing does no
 
 ## Dataset
 
-Rebuild it from `data/` at any time (about 5 seconds; output is not committed):
-
-```bash
-python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-.venv/bin/python build_dataset.py
-```
-
-Output: `data/processed/dataset.parquet`, plus `data/processed/build_report.json` with how many rows each cleaning rule removed.
+`build_dataset.py` rebuilds it from `data/` at any time. Output: `data/processed/dataset.parquet`, plus `data/processed/build_report.json` with how many rows each cleaning rule removed.
 
 **One row = one station at one 15-minute slot.** Every column except the targets is something that was known at that slot, so nothing from the future leaks into the features.
 
@@ -45,7 +61,7 @@ Cleaning rules, in order:
 4. Snap each run to the nearest 15-minute slot, and drop runs more than 5 min away from it. Where two runs land in one slot, keep the closer one.
 5. Look up lags and the target by exact slot only. A missing slot gives NaN; a neighbouring slot is never borrowed.
 
-Runs before 2026-12-07 are read from the old raw JSON with the collector's own conversion functions. They are kept for completeness, but they are too sparse to form training pairs.
+The old raw JSON from before 2026-12-07 is not read: those runs are 5–15 hours apart, so none has a value 60 minutes earlier or later to pair with.
 
 | Column | Meaning |
 |---|---|
@@ -59,9 +75,51 @@ Runs before 2026-12-07 are read from the old raw JSON with the collector's own c
 | `nb_count`, `nb_fill`, `nb_delta60` | stations within 500 m: how many, their combined fill, their mean 60-min change |
 | `hour`, `time_of_day`, `weekday` (0 = Mon) | time features |
 | `is_holiday`, `is_offday` | Taiwan public holiday; weekend or holiday |
-| `weather_point` | nearest Open-Meteo grid point (about 7 km grid) |
+| `weather_point` | nearest Open-Meteo grid point (see [Limitations](#limitations)) |
 | `temp_now`, `humidity_now`, `precip_now`, `weather_code_now`, `wind_now` | weather at fetch time |
 | `precip_fc`, `precip_prob_fc`, `temp_fc` | forecast **made at fetch time** for the hour containing the target time |
 | `rent_t60` | **target**: `rent` 60 min later; `return_t60` likewise |
 | `empty_t60`, `full_t60` | target station empty (`rent_t60 = 0`) / full (`return_t60 = 0`) |
 | `has_target` | train only on rows where this is true; the rest are still valid for live prediction |
+
+## Results
+
+Split by time, never at random: the newest 30% of slots are the test, and the last 60 minutes before it are left out of training because their targets fall inside it. The number of trees and the warning thresholds are chosen on the last quarter of the training period, not on the test.
+
+Run of 2026-12-11: trained on 12-09 20:00 – 12-11 01:30, tested on 12-11 02:45 – 16:00 (182,237 rows).
+
+**How many bikes in 60 minutes**
+
+| | MAE | RMSE | Within 2 bikes |
+|---|---|---|---|
+| Persistence (same as now) | 2.22 | 4.08 | 72.3% |
+| Trend (repeat the last hour's change) | 2.92 | 5.12 | 64.0% |
+| Station mean | 4.88 | 7.22 | 39.5% |
+| **Model** | **2.18** | **3.99** | **73.1%** |
+
+**Will it be empty / full in 60 minutes**
+
+| | Precision | Recall | Recall, new cases only |
+|---|---|---|---|
+| Empty: persistence | 31.3% | 29.8% | 0% |
+| Empty: trend | 14.9% | 50.6% | 29.7% |
+| Empty: **model** | 52.9% | 20.7% | 2.6% |
+| Full: persistence | 35.1% | 34.0% | 0% |
+| Full: trend | 12.4% | 55.8% | 33.6% |
+| Full: **model** | 90.3% | 24.2% | 0.3% |
+
+"New" cases are stations that are fine now and run out within the hour, which are the useful ones to warn about. The model is right more often when it does warn, but it misses almost all of these, so it is **not yet usable as an alert**.
+
+The model is scikit-learn's `HistGradientBoosting`: one regressor for the change in bikes over the next hour, plus one classifier each for empty and full. What drives the bike count most, by permutation importance: time of day, how full the station is, and the count 15 minutes ago.
+
+## Limitations
+
+- **Two days of data, no weekend.** The test is part of a single weekday, so the scores will move as data accumulates and are not comparable between runs with different test periods.
+- **Weather and weekday are in the dataset but not in the model.** Over two days they mostly identify which day it is; adding weather made the validation error worse (2.14 vs 2.11 bikes).
+- **Weather is coarser than it looks.** Open-Meteo maps the 10 requested points to only 5 distinct grid cells.
+
+## Next steps
+
+1. Retrain once there is a week or more of data, including a weekend.
+2. Add the change at the same time yesterday, the most promising feature so far (correlation 0.30 with the actual change, against -0.08 for the last hour's change).
+3. Try weather and weekday again.
