@@ -1,5 +1,7 @@
 # youbike-forecast
 
+**English** | [中文](README.zh-TW.md)
+
 Predict how many bikes a YouBike station (Taipei + New Taipei) will have one hour from now, and explain what drives it.
 
 **Live map: [English](https://cynthiayenjuchen.github.io/youbike-forecast/?lang=en) | [中文](https://cynthiayenjuchen.github.io/youbike-forecast/?lang=zh)**, updated every 15 minutes.
