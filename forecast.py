@@ -25,21 +25,29 @@ MAX_MODEL_AGE_H = 24
 
 
 def train(df):
-    """Choose settings on the newest quarter of the data, then train on all of it."""
+    """Same split as model.py: choose settings on the older data, measure how often the warnings
+    come true on the newest 30%, then train the models the map uses on all of it."""
     df = df[df["has_target"] & df["delta60"].notna()]
-    fit, val = split_by_time(df, 0.25)
-    models, cuts = {}, {}
+    older, test = split_by_time(df, 0.3)
+    fit, val = split_by_time(older, 0.25)
+    models, cuts, precision = {}, {}, {}
     for kind in ("count", *ZERO):
         trees, cuts[kind] = tune(fit, val, kind)
+        if kind in ZERO:
+            scored = new_model(kind, trees).fit(older[FEATURES], target(older, kind))
+            warn = scored.predict_proba(test[FEATURES])[:, 1] >= cuts[kind]
+            # Share of warnings that came true: what the map tells people about a warning.
+            precision[kind] = float(target(test, kind)[warn].mean()) if warn.any() else None
         models[kind] = new_model(kind, trees).fit(df[FEATURES], target(df, kind))
-    return {"features": FEATURES, "models": models, "cuts": cuts, "last_slot": str(df["slot"].max())}
+    return {"features": FEATURES, "models": models, "cuts": cuts, "precision": precision,
+            "last_slot": str(df["slot"].max())}
 
 
 def get_models(df, retrain):
     if not retrain and MODEL_PATH.exists():
         saved = joblib.load(MODEL_PATH)
         fresh = time.time() - MODEL_PATH.stat().st_mtime < MAX_MODEL_AGE_H * 3600
-        if fresh and saved["features"] == FEATURES:
+        if fresh and saved["features"] == FEATURES and "precision" in saved:
             return saved
     print("Training (about half a minute)...")
     saved = train(df)
@@ -98,6 +106,7 @@ def main():
     OUT.parent.mkdir(parents=True, exist_ok=True)
     tmp = OUT.with_suffix(".tmp")  # rename at the end, so the page never reads half a file
     tmp.write_text(json.dumps({"slot": f"{slot:%Y-%m-%dT%H:%M}:00+08:00", "trained_to": saved["last_slot"],
+                               "precision": saved["precision"],
                                "stations": stations}, ensure_ascii=False, separators=(",", ":"),
                               allow_nan=False), encoding="utf-8")
     tmp.replace(OUT)
