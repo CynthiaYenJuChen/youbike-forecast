@@ -12,7 +12,7 @@ YouBike + weather APIs  ->  collector.py      every 15 min on GitHub Actions, co
                         ->  forecast.py       latest snapshot -> forecast -> map on GitHub Pages
 ```
 
-**Status (2026-12-12):** the whole pipeline runs unattended: about 3,400 stations are collected every 15 minutes, then forecast and published to the map. Data is continuous since the evening of 2026-12-09. The first model beats the baseline by about 1.5% (MAE 2.84 vs 2.88 bikes) and catches 21% of the stations about to run out of bikes, after only two and a half days of data; see [Results](#results).
+**Status (2026-12-13):** the whole pipeline runs unattended: about 3,400 stations are collected every 15 minutes, then forecast and published to the map. Data is continuous since the evening of 2026-12-09. The model beats the baseline by about 2% (MAE 2.46 vs 2.52 bikes) and catches 18% of the stations about to run out of bikes, with under five days of data; see [Results](#results).
 
 ## Quick start
 
@@ -108,41 +108,41 @@ The old raw JSON from before 2026-12-07 is not read: those runs are 5–15 hours
 
 Split by time, never at random: the newest 30% of slots are the test, and the last 60 minutes before it are left out of training because their targets fall inside it. The number of trees and the warning thresholds are chosen on the last quarter of the training period, not on the test.
 
-Run of 2026-12-12: trained on 12-09 20:00 – 12-11 07:30, tested on 12-11 08:45 – 12-12 00:15 (211,795 rows).
+Run of 2026-12-13: trained on 12-09 20:00 – 12-11 23:30 (weekdays only), tested on Saturday 12-12, 00:45 – 23:15 (309,600 rows).
 
 **How many bikes in 60 minutes**
 
 | | MAE | RMSE | Within 2 bikes |
 |---|---|---|---|
-| Persistence (same as now) | 2.88 | 4.77 | 62.9% |
-| Trend (repeat the last hour's change) | 3.80 | 6.04 | 52.8% |
-| Station mean | 5.32 | 7.59 | 34.0% |
-| **Model** | **2.84** | **4.66** | **63.0%** |
+| Persistence (same as now) | 2.52 | 4.30 | 67.1% |
+| Trend (repeat the last hour's change) | 3.31 | 5.40 | 58.1% |
+| Station mean | 5.43 | 7.74 | 33.0% |
+| **Model** | **2.46** | **4.19** | **67.8%** |
 
 **Will it be empty / full in 60 minutes**
 
 | | Precision | Recall | Recall, new cases only |
 |---|---|---|---|
-| Empty: persistence | 43.8% | 40.6% | 0% |
-| Empty: trend | 24.4% | 60.2% | 33.1% |
-| Empty: **model** | 46.9% | 47.4% | 21.4% |
-| Full: persistence | 40.8% | 38.1% | 0% |
-| Full: trend | 18.4% | 56.4% | 36.3% |
-| Full: **model** | 83.4% | 26.5% | 4.0% |
+| Empty: persistence | 41.2% | 41.0% | 0% |
+| Empty: trend | 22.0% | 61.2% | 34.3% |
+| Empty: **model** | 40.7% | 46.2% | 17.8% |
+| Full: persistence | 46.2% | 44.2% | 0% |
+| Full: trend | 20.1% | 59.5% | 33.5% |
+| Full: **model** | 58.9% | 42.6% | 11.9% |
 
-"New" cases are stations that are fine now and run out within the hour, which are the useful ones to warn about. The trend baseline catches more of them, but only by raising far more false alarms. The model's empty warnings are right about half the time; it still misses most new cases, and nearly all the new full ones, so the map shows the warnings as hints, with how often they come true.
+"New" cases are stations that are fine now and run out within the hour, which are the useful ones to warn about. The trend baseline catches more of them, but only by raising far more false alarms. The model's empty warnings are right about 4 times in 10, no better than persistence's on this Saturday, and it still misses most new cases, so the map shows the warnings as hints, with how often they come true.
 
-The model is scikit-learn's `HistGradientBoosting`: one regressor for the change in bikes over the next hour, plus one classifier each for empty and full. What drives the bike count most, by permutation importance: how full the station is, followed by the empty docks, the count 15 minutes ago and the time of day.
+The model is scikit-learn's `HistGradientBoosting`: one regressor for the change in bikes over the next hour, plus one classifier each for empty and full. What drives the bike count most, by permutation importance: the time of day, followed by the bikes there now, how full the station is and the empty docks.
 
 ## Limitations
 
-- **Two and a half days of data, no weekend.** The test is mostly one weekday, so the scores will move as data accumulates and are not comparable between runs with different test periods.
+- **Under five days of data, and the model has never trained on a weekend.** Training is all weekdays and the test is one Saturday, so the scores will move as data accumulates and are not comparable between runs with different test periods.
 - **Weather and weekday are in the dataset but not in the model.** Over so few days they mostly identify which day it is; adding weather made the validation error worse (2.14 vs 2.11 bikes, run of 12-11).
 - **Weather is coarser than it looks.** Open-Meteo maps the 10 requested points to only 5 distinct grid cells.
 - **Some text on the English map stays Chinese**: the street names in the background map, and a few stations whose feed has no English name.
 
 ## Next steps
 
-1. Retrain once there is a week or more of data, including a weekend.
+1. Retrain once there are about three weeks of data (around 12-30), with several weekends and the New Year holiday.
 2. Add the change at the same time yesterday, the most promising feature so far (correlation 0.30 with the actual change, against -0.08 for the last hour's change).
-3. Try weather and weekday again.
+3. Try weather and weekday again, and keep them only if the test scores improve.
