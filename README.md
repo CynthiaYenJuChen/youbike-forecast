@@ -35,7 +35,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 `collector.py` runs every 15 minutes on GitHub Actions (`.github/workflows/collect.yml`) and commits:
 
 - Main trigger: cron-job.org calls the `workflow_dispatch` API every 15 minutes, with a fine-grained token that has only Actions read/write on this repo. GitHub's own `schedule` is delayed or skipped too often to rely on (observed: one run every 5–9 hours).
-- Backup: the workflow's own `schedule` stays on, so collection continues (slowly) if the external trigger stops, e.g. when the token expires.
+- No GitHub `schedule` on the collector: its rare runs landed off the 15-minute grid and were dropped in cleaning anyway. If the external trigger stops (e.g. the token expires), the health check below catches it.
 
 | Path | Content |
 |---|---|

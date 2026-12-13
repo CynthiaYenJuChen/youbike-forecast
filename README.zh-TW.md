@@ -35,7 +35,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 `collector.py` 每 15 分鐘在 GitHub Actions 上執行（`.github/workflows/collect.yml`），並把結果 commit 進來：
 
 - 主要觸發：cron-job.org 每 15 分鐘呼叫 `workflow_dispatch` API，用的是只有這個 repo 的 Actions 讀寫權限的細粒度 token。GitHub 內建的 `schedule` 太常延遲或跳過，不能依賴（實際觀察過每 5–9 小時才跑一次）。
-- 備援：workflow 自己的 `schedule` 仍保留，萬一外部觸發停了（例如 token 過期），收集還會繼續，只是比較慢。
+- 收集不再用 GitHub 的 `schedule`：它偶爾跑的那幾次時間對不上 15 分鐘格子，清洗時本來就會被丟掉。萬一外部觸發停了（例如 token 過期），下面的健康檢查會發現。
 
 | 路徑 | 內容 |
 |---|---|
