@@ -23,7 +23,7 @@ MODEL_PATH = APP_DIR / "model.joblib"
 OUT = Path("site/forecast.json")
 MAX_MODEL_AGE_H = 24
 
-
+# 每天產出一個用最新資料訓練的模型給地圖用
 def train(df):
     """Same split as model.py: choose settings on the older data, measure how often the warnings
     come true on the newest 30%, then train the models the map uses on all of it."""
@@ -42,7 +42,7 @@ def train(df):
     return {"features": FEATURES, "models": models, "cuts": cuts, "precision": precision,
             "last_slot": str(df["slot"].max())}
 
-
+# 超過 24 小時就重新訓練
 def get_models(df, retrain):
     if not retrain and MODEL_PATH.exists():
         saved = joblib.load(MODEL_PATH)
@@ -75,11 +75,14 @@ def main():
     df = build_dataset.build()
     saved = get_models(df, args.retrain)
     m, cuts = saved["models"], saved["cuts"]
-
+# 只取最新的那個時間點，也就是現在
+# 沒有經緯度的站去掉，因為沒辦法畫在地圖上
+# known：有一小時前資料的站才預測，跟訓練時的規則一致。例如剛恢復營運的站沒有 delta60，就不預測
     slot = df["slot"].max()
     now = df[(df["slot"] == slot) & df["lat"].notna() & df["lng"].notna()]
     # Same rule as in training: without the count an hour ago there is no forecast for the station.
     known = now["delta60"].notna()
+    # 預測
     x = now.loc[known, FEATURES]
     out = now[["station_id", "name", "area", "lat", "lng", "total", "rent", "return"]].copy()
     if len(x):
@@ -93,7 +96,11 @@ def main():
 
     def whole(v):
         return None if v != v else int(v)  # NaN != NaN
-
+# {"id": "taipei:500101001", "name": "捷運科技大樓站", "area": "大安區",
+#  "name_en": "MRT Technology Bldg. Sta.", "area_en": "Daan District",
+#  "lat": 25.02605, "lng": 121.5436,
+#  "total": 28, "rent": 8, "dock": 20, "rent60": 5, "dock60": 23,
+#  "empty": false, "full": false}
     english = english_names()
     stations = [{"id": r["station_id"], "name": r["name"].removeprefix("YouBike2.0_"),
                  "area": r["area"], "name_en": english[r["station_id"]][0] or r["name"],

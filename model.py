@@ -56,11 +56,14 @@ def tune(fit, val, kind):
     m = new_model(kind).fit(fit[FEATURES], target(fit, kind))
     y = target(val, kind)
     if kind == "count":
+        # (a) 選要用幾棵樹
         errors = [np.abs(p - y).mean() for p in m.staged_predict(val[FEATURES])]
         return int(np.argmin(errors)) + 1, None
     probs = [p[:, 1] for p in m.staged_predict_proba(val[FEATURES])]
+    # 打分數
     best = int(np.argmax([average_precision_score(y, p) for p in probs]))
     precision, recall, cuts = precision_recall_curve(y, probs[best])
+    # (b) 選預警門檻（只有 empty / full 模型需要）
     f1 = 2 * precision * recall / np.maximum(precision + recall, 1e-9)
     return best + 1, float(cuts[np.argmax(f1[:-1])])
 
@@ -81,7 +84,7 @@ def main():
         first, last = part["slot"].min(), part["slot"].max()
         result["periods"][name] = {"rows": len(part), "first": str(first), "last": str(last)}
         print(f"{name:5s} {first:%m-%d %H:%M} ~ {last:%m-%d %H:%M}  {len(part):,} rows")
-
+    # 正式訓練
     models = {}
     for kind in ("count", "empty", "full"):
         trees, cut = tune(fit, val, kind)
